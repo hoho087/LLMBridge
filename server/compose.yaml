@@ -1,0 +1,56 @@
+# LocalBridge on the home host: backend + frpc.
+#
+# Both use the host network:
+#  - backend: ICE must see the real NIC addresses (192.168.x.x) to offer useful host
+#    candidates, and it calls the existing inference API on 127.0.0.1:8080;
+#  - frpc: forwards the tunnel to the backend on 127.0.0.1:8000.
+# The backend listens on 127.0.0.1 only; the internet reaches it solely through the tunnel.
+
+name: localbridge
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  backend:
+    build:
+      context: ./backend
+      args:
+        # Optional PyPI mirror for the image build; empty = pypi.org.
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    image: localbridge-backend:0.1.0
+    network_mode: host
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LB_DATA_DIR: /data
+      LB_BIND_HOST: 127.0.0.1
+      LB_BIND_PORT: "8000"
+    volumes:
+      - ./data:/data            # SQLite, server key, documents, FAISS index (back this up)
+      - models:/models          # Hugging Face cache for the BGE model (~2.3 GB)
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+    logging: *logging
+
+  frpc:
+    image: fatedier/frpc:v0.72.1
+    network_mode: host
+    restart: unless-stopped
+    command: ["-c", "/etc/frp/frpc.toml"]
+    environment:
+      FRP_SERVER_ADDR: ${FRP_SERVER_ADDR:?set FRP_SERVER_ADDR in .env}
+      FRP_AUTH_TOKEN: ${FRP_AUTH_TOKEN:?set FRP_AUTH_TOKEN in .env}
+    volumes:
+      - ./frpc/frpc.toml:/etc/frp/frpc.toml:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    logging: *logging
+
+volumes:
+  models:

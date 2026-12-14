@@ -1,0 +1,13 @@
+# Versions verified together on the home host (Python 3.12), 2026-12-14.
+# torch is installed separately in the Dockerfile from the CPU-only index (no CUDA, ~10x smaller).
+aiortc==1.17.2
+aioice==0.15.1
+fastapi==0.168.0
+uvicorn[standard]==0.56.0
+httpx==0.29.0
+cryptography==51.0.1
+qrcode==8.2
+pypdf==7.3.1
+numpy==2.5.5
+faiss-cpu==1.16.1
+sentence-transformers==6.3.0

@@ -1,0 +1,25 @@
+# frpc: the private end of the reverse tunnel. It dials OUT to the VPS, so the home
+# router needs no port forwarding: from the router's point of view this is just an
+# outgoing TCP connection, like a browser opening a website.
+
+serverAddr = "{{ .Envs.FRP_SERVER_ADDR }}"
+serverPort = 7000
+
+auth.method = "token"
+auth.token = "{{ .Envs.FRP_AUTH_TOKEN }}"
+
+# Wrap the control/data connection in TLS (frps is set to require it).
+transport.tls.enable = true
+
+# Keep retrying if the VPS is unreachable at boot instead of exiting.
+loginFailExit = false
+
+log.level = "info"
+
+[[proxies]]
+name = "localbridge-signal"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 8000
+# frps opens this port on the VPS's 127.0.0.1 (proxyBindAddr); Caddy forwards to it.
+remotePort = 18000

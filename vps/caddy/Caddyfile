@@ -1,0 +1,29 @@
+# Caddy for LocalBridge signaling only. The existing service's Caddy keeps 80/443.
+{
+	# No ACME and no HTTP->HTTPS redirect listener: port 80 belongs to the existing service,
+	# and our certificate is a Cloudflare Origin CA certificate installed by hand.
+	auto_https off
+	# The admin API is not needed; turning it off avoids a clash on localhost:2019.
+	admin off
+}
+
+# Cloudflare (orange cloud) connects here; phones see Cloudflare's public certificate,
+# Cloudflare sees this Origin CA certificate (SSL/TLS mode "Full (strict)").
+{$LB_DOMAIN}:8443 {
+	tls /certs/origin.pem /certs/origin.key
+
+	# Pairing, health check and the signaling WebSocket. Caddy proxies WebSocket
+	# upgrades automatically. Everything else is refused here, not at the backend.
+	@allowed path /healthz /api/pair /ws/signal
+	handle @allowed {
+		reverse_proxy 127.0.0.1:18000
+	}
+	handle {
+		respond 404
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

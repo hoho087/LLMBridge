@@ -1,0 +1,58 @@
+# LocalBridge public relay: FRP server, Caddy (TLS for signaling), coturn (STUN/TURN).
+#
+# All three use the host network:
+#  - the existing service's firewall drops forwarded (DNAT'ed) traffic to any
+#    Docker-published port other than 80/443, so published ports would not work;
+#  - coturn needs a whole UDP port range, which Docker publishes poorly
+#    (one docker-proxy process per port);
+#  - frps binds its tunnel port to 127.0.0.1 so only Caddy can reach it.
+#
+# Nothing here touches the existing service (its Caddy keeps 80/443).
+
+name: localbridge
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  frps:
+    image: fatedier/frps:v0.72.1
+    network_mode: host
+    restart: unless-stopped
+    command: ["-c", "/etc/frp/frps.toml"]
+    environment:
+      FRP_AUTH_TOKEN: ${FRP_AUTH_TOKEN:?set FRP_AUTH_TOKEN in .env}
+      FRP_DASHBOARD_PASSWORD: ${FRP_DASHBOARD_PASSWORD:?set FRP_DASHBOARD_PASSWORD in .env}
+    volumes:
+      - ./frps/frps.toml:/etc/frp/frps.toml:ro
+    mem_limit: 64m
+    logging: *logging
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      LB_DOMAIN: ${LB_DOMAIN:?set LB_DOMAIN in .env}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/certs:/certs:ro
+      - caddy_data:/data
+    mem_limit: 96m
+    logging: *logging
+
+  coturn:
+    image: coturn/coturn:4.19.2-alpine
+    network_mode: host
+    restart: unless-stopped
+    # Override the image's default command, which would look up the public IP
+    # through an external service; we set external-ip explicitly instead.
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+    volumes:
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    mem_limit: 96m
+    logging: *logging
+
+volumes:
+  caddy_data:

@@ -1,0 +1,26 @@
+# frps: the public end of the reverse tunnel.
+# {{ .Envs.X }} is frp's own template syntax: values come from environment variables
+# (set by compose from .env), so no secret is written in this file.
+
+# frpc on the home host dials in here. This is the only frp port open to the internet.
+bindAddr = "0.0.0.0"
+bindPort = 7000
+
+auth.method = "token"
+auth.token = "{{ .Envs.FRP_AUTH_TOKEN }}"
+
+# Refuse clients that do not wrap the control connection in TLS.
+transport.tls.force = true
+
+# Ports that frpc asks frps to open ("remotePort") bind to localhost only:
+# the internet reaches them only through Caddy's TLS on 8443.
+proxyBindAddr = "127.0.0.1"
+allowPorts = [{ single = 18000 }]
+
+# Dashboard for inspection: http://127.0.0.1:7500 via `ssh -L 7500:127.0.0.1:7500 ...`
+webServer.addr = "127.0.0.1"
+webServer.port = 7500
+webServer.user = "admin"
+webServer.password = "{{ .Envs.FRP_DASHBOARD_PASSWORD }}"
+
+log.level = "info"

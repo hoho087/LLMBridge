@@ -1,0 +1,50 @@
+# XcodeGen spec. The .xcodeproj is generated from this file (in CI: `xcodegen generate`)
+# and is not committed, so project changes are reviewable as plain YAML.
+name: LocalBridge
+
+options:
+  bundleIdPrefix: io.github.hoho087
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+
+packages:
+  WebRTC:
+    # Prebuilt Google WebRTC (the same engine as Chrome/Safari) as a Swift package.
+    url: https://github.com/stasel/WebRTC
+    exactVersion: "159.0.0"
+
+targets:
+  LocalBridge:
+    type: application
+    platform: iOS
+    sources:
+      - path: LocalBridge
+    dependencies:
+      - package: WebRTC
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.hoho087.localbridge
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: LocalBridge/Info.plist
+      properties:
+        CFBundleDisplayName: LocalBridge
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        ITSAppUsesNonExemptEncryption: false
+        NSCameraUsageDescription: 掃描主機終端機上顯示的配對 QR Code。
+        # WebRTC host candidates on the same Wi-Fi need iOS's Local Network permission.
+        NSLocalNetworkUsageDescription: 與主機在同一個區域網路時，直接以區網連線（WebRTC 區網直連）。
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleURLName: io.github.hoho087.localbridge
+            CFBundleURLSchemes: [localbridge]

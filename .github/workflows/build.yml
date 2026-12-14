@@ -1,0 +1,91 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/backend
+    steps:
+      # This repository uses SHA-256 object IDs, which actions/checkout cannot fetch yet
+      # (actions/checkout#1843), so fetch the pushed commit with plain git.
+      - name: Checkout
+        working-directory: .
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git log -1 --oneline
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The unit tests cover crypto, pairing, TURN credentials, JSON-RPC and chunking,
+      # which need only these two packages (no torch/FAISS/WebRTC download in CI).
+      - run: pip install cryptography==51.0.1 pytest
+      - run: python -m pytest -q
+
+  ios:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      # This repository uses SHA-256 object IDs, which actions/checkout cannot fetch yet
+      # (actions/checkout#1843), so fetch the pushed commit with plain git.
+      - name: Checkout
+        working-directory: .
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git log -1 --oneline
+
+      - name: Toolchain versions
+        run: xcodebuild -version && swift --version
+
+      - name: Generate Xcode project (XcodeGen)
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build for iPhone (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project LocalBridge.xcodeproj \
+            -scheme LocalBridge \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee build.log | grep -E "error:|warning: .*(deprecated|will never)|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/LocalBridge.app Payload/
+          zip -qry LocalBridge-unsigned.ipa Payload
+          ls -lh LocalBridge-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LocalBridge-unsigned-ipa
+          path: ios/LocalBridge-unsigned.ipa
+          retention-days: 30
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ios/build.log

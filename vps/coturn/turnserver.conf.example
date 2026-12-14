@@ -1,0 +1,62 @@
+# coturn configuration for LocalBridge.
+# Copy to turnserver.conf (never commit it: it holds the shared secret) and replace
+# every <...> placeholder.   cp turnserver.conf.example turnserver.conf && chmod 600 turnserver.conf
+#
+# Background: the VPS sits behind the cloud provider's 1:1 NAT. The machine itself only
+# sees its private address on eth0; the public Elastic IP exists only at the provider.
+
+# ---- listening -------------------------------------------------------------------------
+# STUN and TURN share one port, over UDP and TCP.
+listening-port=3478
+listening-ip=<VPS_PRIVATE_IP>
+relay-ip=<VPS_PRIVATE_IP>
+
+# Tell clients the public address. Without this, relay candidates would carry the
+# private IP and nobody could reach them.   Format: public/private
+external-ip=<VPS_EIP>/<VPS_PRIVATE_IP>
+
+# Relay ports: each TURN allocation uses one. 41 ports is plenty for personal use and
+# keeps the firewall opening small (the default would be 49152-65535).
+min-port=49160
+max-port=49200
+
+# No TURN-over-TLS listener: WebRTC already encrypts end-to-end with DTLS, and
+# port 443 (the usual choice for TURNS) belongs to the existing service.
+no-tls
+no-dtls
+
+# ---- authentication: TURN REST API (short-lived HMAC credentials) ----------------------
+# The LocalBridge backend holds the same secret and signs credentials that expire after
+# LB_TURN_TTL seconds. coturn stores no users. Generate with: openssl rand -hex 32
+use-auth-secret
+static-auth-secret=<TURN_SECRET>
+realm=<LB_DOMAIN>
+
+# ---- abuse protection ------------------------------------------------------------------
+fingerprint
+no-cli
+no-multicast-peers
+# WebRTC only needs UDP towards the peer.
+no-tcp-relay
+# Never relay into private or special-purpose networks (stops TURN from being used to
+# probe the VPS provider's internal network or localhost).
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.0.0.0-192.0.0.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+denied-peer-ip=224.0.0.0-255.255.255.255
+denied-peer-ip=::1
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+# Limits per user and in total (number of simultaneous allocations).
+user-quota=8
+total-quota=40
+
+# ---- logging ---------------------------------------------------------------------------
+log-file=stdout
+simple-log

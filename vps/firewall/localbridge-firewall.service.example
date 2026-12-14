@@ -1,0 +1,22 @@
+# Re-apply the LocalBridge firewall openings whenever the existing firewall is (re)loaded.
+#
+# Template: copy to localbridge-firewall.service and replace FW_TABLE_PLACEHOLDER and
+# FW_UNIT_PLACEHOLDER (see docs/deployment.md, section 2.3).
+#
+# The existing firewall unit deletes and recreates its nftables table on every start,
+# which wipes our appended rules. "PartOf" + "After" make systemd restart this unit
+# right after that one, and "WantedBy" makes it start at boot together with it.
+
+[Unit]
+Description=LocalBridge openings in the existing nftables input chain
+After=FW_UNIT_PLACEHOLDER.service
+PartOf=FW_UNIT_PLACEHOLDER.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Idempotent: add the rules only if they are not there yet.
+ExecStart=/bin/sh -c 'nft list chain inet FW_TABLE_PLACEHOLDER input | grep -q localbridge || nft -f /opt/localbridge/vps/firewall/localbridge.nft'
+
+[Install]
+WantedBy=FW_UNIT_PLACEHOLDER.service

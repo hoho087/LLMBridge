@@ -1,0 +1,18 @@
+#!/usr/sbin/nft -f
+# LocalBridge openings in the VPS's existing nftables firewall.
+#
+# Template: copy to localbridge.nft and replace FW_TABLE_PLACEHOLDER with the name of the
+# existing table (see docs/deployment.md, section 2.3).
+#
+# Why rules go INTO the existing chain instead of a separate table:
+# that input chain has "policy drop". In nftables every base chain on a hook sees the
+# packet, and a drop in any of them is final; an accept in our own table could not
+# override it. So we append accepts to that chain, before its default policy applies.
+#
+# Every rule carries the comment "localbridge" so it can be found and removed.
+
+add rule inet FW_TABLE_PLACEHOLDER input iifname "eth0" tcp dport 7000 accept comment "localbridge: frps (frpc on the home host dials in)"
+add rule inet FW_TABLE_PLACEHOLDER input iifname "eth0" tcp dport 8443 accept comment "localbridge: Caddy signaling (Cloudflare)"
+add rule inet FW_TABLE_PLACEHOLDER input iifname "eth0" udp dport 3478 accept comment "localbridge: STUN/TURN udp"
+add rule inet FW_TABLE_PLACEHOLDER input iifname "eth0" tcp dport 3478 accept comment "localbridge: TURN tcp"
+add rule inet FW_TABLE_PLACEHOLDER input iifname "eth0" udp dport 49160-49200 accept comment "localbridge: TURN relay range"
