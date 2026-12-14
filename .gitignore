@@ -37,3 +37,6 @@ vps/firewall/localbridge-firewall.service
 
 # Personal tutorials and notes (local only)
 notes/
+
+# Local RAG corpus (third-party documents; not redistributed)
+corpus/
