@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS messages (
     sources_json    TEXT,
     status          TEXT NOT NULL DEFAULT 'done',   -- streaming | done | error | cancelled | interrupted
     error           TEXT,
+    rag_status      TEXT,                           -- NULL (RAG off) | ok | empty | error
+    rag_error       TEXT,
     created_at      INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at);
@@ -92,6 +94,14 @@ class Database:
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.execute("PRAGMA busy_timeout=5000")
         self.conn.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add columns introduced after the first release to existing databases."""
+        columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(messages)")}
+        for name in ("rag_status", "rag_error"):
+            if name not in columns:
+                self.conn.execute(f"ALTER TABLE messages ADD COLUMN {name} TEXT")
 
     def execute(self, sql: str, params: tuple | dict = ()) -> sqlite3.Cursor:
         return self.conn.execute(sql, params)

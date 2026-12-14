@@ -216,3 +216,49 @@ def test_rpc_dispatch():
 
     batch = json.loads(run(d.handle(s, '[{"jsonrpc":"2.0","id":5,"method":"add","params":{"a":1,"b":1}}]')))
     assert batch == [{"jsonrpc": "2.0", "id": 5, "result": 2}]
+
+
+# ---- paging and message-size limits ---------------------------------------------------------
+
+from app.rpc import MAX_MESSAGE_BYTES, RESPONSE_TOO_LARGE  # noqa: E402
+from app.services.paging import encoded_size, page_messages  # noqa: E402
+
+
+def _msg(i: int, chars: int = 10) -> dict:
+    return {"id": f"m{i}", "role": "assistant", "content": "字" * chars, "reasoning": "", "created_at": i}
+
+
+def test_page_by_count_newest_first_returned_chronologically():
+    rows = [_msg(i) for i in range(10, 0, -1)]          # newest first, like ORDER BY created_at DESC
+    page, more = page_messages(rows[:4], limit=3)          # caller fetches limit + 1
+    assert [m["id"] for m in page] == ["m8", "m9", "m10"]
+    assert more is True
+    page, more = page_messages(rows[:2], limit=3)
+    assert more is False and len(page) == 2
+
+
+def test_page_respects_byte_budget():
+    # The reported failure: 30 messages × 3000 CJK chars ≈ 270 KB in one response.
+    rows = [_msg(i, 3000) for i in range(30, 0, -1)]
+    page, more = page_messages(rows, limit=40)
+    assert more is True
+    assert sum(encoded_size(m) for m in page) <= 160 * 1024
+    assert page[-1]["id"] == "m30"                         # newest message always included
+
+
+def test_single_oversized_message_is_truncated_not_dropped():
+    huge = _msg(1, 200_000) | {"reasoning": "想" * 100_000}
+    page, more = page_messages([huge], limit=40)
+    assert len(page) == 1 and page[0]["truncated"] is True
+    assert encoded_size(page[0]) <= 160 * 1024
+
+
+def test_rpc_response_over_limit_becomes_error():
+    d = Dispatcher()
+
+    async def big(session, params):
+        return "x" * (MAX_MESSAGE_BYTES + 10)
+
+    d.register("big", big)
+    out = json.loads(run(d.handle(FakeSession(), '{"jsonrpc":"2.0","id":9,"method":"big"}')))
+    assert out["id"] == 9 and out["error"]["code"] == RESPONSE_TOO_LARGE

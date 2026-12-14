@@ -11,12 +11,14 @@ from ..db import Database, new_id, now_ms
 from ..llm import LLMClient, LLMError
 from ..rag.retriever import Retriever, Source
 from ..rpc import INVALID_PARAMS, NOT_FOUND, Dispatcher, RpcError, Session, param
+from .paging import page_messages
 
 log = logging.getLogger(__name__)
 
 HISTORY_MESSAGES = 20           # how many earlier messages are sent back to the model
 FLUSH_INTERVAL_SECONDS = 1.0    # partial answers are saved this often, so a reconnecting client sees progress
 REASONING_EFFORTS = {"off", "low", "medium", "high", "xhigh"}
+DEFAULT_PAGE_SIZE = 40
 
 BASE_PROMPT = (
     "你是在使用者私人主機上運行的 AI 助理，使用者透過 LocalBridge App 與你對話。"
@@ -30,7 +32,26 @@ RAG_PROMPT = (
 )
 
 
-def build_system_prompt(sources: list[Source]) -> str:
+RAG_EMPTY_PROMPT = (
+    "\n\n使用者啟用了文件庫檢索，但文件庫中沒有找到與這個問題相關的段落。"
+    "請在回答開頭明確說明「文件庫中沒有找到相關資料」；若之後仍以一般知識回答，"
+    "必須清楚標示那部分不是來自文件庫，也不要使用 [n] 形式的引用。"
+)
+
+RAG_ERROR_PROMPT = (
+    "\n\n使用者啟用了文件庫檢索，但這次檢索發生錯誤，沒有取得任何文件內容。"
+    "請在回答開頭明確說明「文件庫檢索失敗，以下回答未參考文件庫」，也不要使用 [n] 形式的引用。"
+)
+
+# RAG outcome of one answer; stored in messages.rag_status and sent in chat.sources.
+RAG_OK, RAG_EMPTY, RAG_ERROR = "ok", "empty", "error"
+
+
+def build_system_prompt(sources: list[Source], rag_status: str | None = None) -> str:
+    if rag_status == RAG_EMPTY:
+        return BASE_PROMPT + RAG_EMPTY_PROMPT
+    if rag_status == RAG_ERROR:
+        return BASE_PROMPT + RAG_ERROR_PROMPT
     if not sources:
         return BASE_PROMPT
     parts = [BASE_PROMPT, RAG_PROMPT]
@@ -49,6 +70,8 @@ def _message_out(row) -> dict:
         "sources": json.loads(row["sources_json"]) if row["sources_json"] else [],
         "status": row["status"],
         "error": row["error"],
+        "rag_status": row["rag_status"],
+        "rag_error": row["rag_error"],
         "created_at": row["created_at"],
     }
 
@@ -153,20 +176,32 @@ class ChatService:
         content: list[str] = []
         reasoning: list[str] = []
         sources: list[Source] = []
+        rag_status: str | None = None
+        rag_error: str | None = None
         usage: dict | None = None
         status, error = "done", None
         resolved_model = model
 
         try:
             if use_rag:
+                # Three distinct outcomes, shown to the user and reflected in the prompt:
+                # sources found / nothing relevant above the threshold / retrieval failed.
                 try:
                     sources = await self.retriever.search(question)
-                except Exception:
+                    rag_status = RAG_OK if sources else RAG_EMPTY
+                except Exception as exc:
                     log.exception("retrieval failed")
-                    session.notify("chat.warning", {"message_id": message_id, "message": "文件檢索失敗，本次回答不使用文件庫"})
-                session.notify("chat.sources", {"message_id": message_id, "sources": [s.to_dict() for s in sources]})
+                    rag_status, rag_error = RAG_ERROR, f"{type(exc).__name__}: {exc}"[:300]
+                self.db.execute("UPDATE messages SET rag_status = ?, rag_error = ? WHERE id = ?",
+                                (rag_status, rag_error, message_id))
+                session.notify("chat.sources", {
+                    "message_id": message_id,
+                    "status": rag_status,
+                    "error": rag_error,
+                    "sources": [s.to_dict() for s in sources],
+                })
 
-            messages = [{"role": "system", "content": build_system_prompt(sources)}]
+            messages = [{"role": "system", "content": build_system_prompt(sources, rag_status)}]
             messages += self._history(conversation_id, exclude_id=message_id)
             resolved_model = await self.llm.resolve_model(model)
 
@@ -196,7 +231,7 @@ class ChatService:
             status, error = "error", "internal error"
 
         self._save(message_id, content, reasoning, status=status, error=error,
-                   sources=[s.to_dict(snippet=True) for s in sources])
+                   sources=[s.to_dict() for s in sources])
         self.db.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now_ms(), conversation_id))
         session.notify("chat.done", {
             "message_id": message_id,
@@ -237,14 +272,29 @@ class ChatService:
         return {"conversations": items}
 
     async def get_conversation(self, session: Session, params: dict) -> dict:
+        """Newest page of a conversation; pass `before` (a created_at) to page backwards.
+
+        Pages are bounded by count and by encoded size, so a long conversation never
+        produces a response larger than one DataChannel message.
+        """
         conversation_id = param(params, "id", str)
+        limit = max(1, min(param(params, "limit", int, required=False, default=DEFAULT_PAGE_SIZE), 200))
+        before = param(params, "before", int, required=False)
         conv = self.db.one("SELECT * FROM conversations WHERE id = ?", (conversation_id,))
         if conv is None:
             raise RpcError(NOT_FOUND, "conversation not found")
         rows = self.db.all(
-            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at", (conversation_id,)
+            """SELECT * FROM messages WHERE conversation_id = ? AND (? IS NULL OR created_at < ?)
+               ORDER BY created_at DESC LIMIT ?""",
+            (conversation_id, before, before, limit + 1),
         )
-        return {"conversation": dict(conv), "messages": [_message_out(r) for r in rows]}
+        page, has_more = page_messages([_message_out(r) for r in rows], limit)
+        return {
+            "conversation": dict(conv),
+            "messages": page,
+            "has_more": has_more,
+            "next_before": page[0]["created_at"] if has_more and page else None,
+        }
 
     async def rename_conversation(self, session: Session, params: dict) -> dict:
         conversation_id = param(params, "id", str)

@@ -22,6 +22,11 @@ INTERNAL_ERROR = -32603
 NOT_FOUND = -32004
 CONFLICT = -32009
 UNAVAILABLE = -32010
+RESPONSE_TOO_LARGE = -32011
+
+# One JSON-RPC message must fit in one DataChannel message. Browsers and libwebrtc commonly
+# negotiate a maximum of 256 KiB; stay a little below it.
+MAX_MESSAGE_BYTES = 255 * 1024
 
 
 class RpcError(Exception):
@@ -91,10 +96,26 @@ class Dispatcher:
             if not message:
                 return _dump(_error(None, RpcError(INVALID_REQUEST, "empty batch")))
             responses = [r for r in [await self._handle_one(session, m) for m in message] if r is not None]
-            return _dump(responses) if responses else None
+            if not responses:
+                return None
+            responses = [self._bounded(r) for r in responses]
+            text = _dump(responses)
+            if len(text.encode("utf-8")) > MAX_MESSAGE_BYTES:
+                return _dump([_error(r.get("id"), _too_large()) for r in responses])
+            return text
 
         response = await self._handle_one(session, message)
-        return _dump(response) if response is not None else None
+        if response is None:
+            return None
+        return _dump(self._bounded(response))
+
+    @staticmethod
+    def _bounded(response: dict) -> dict:
+        """Replace a response that would not fit in one DataChannel message with an error."""
+        if len(_dump(response).encode("utf-8")) > MAX_MESSAGE_BYTES:
+            log.error("RPC response id=%s exceeds %d bytes; replaced with an error", response.get("id"), MAX_MESSAGE_BYTES)
+            return _error(response.get("id"), _too_large())
+        return response
 
     async def _handle_one(self, session: Session, message: Any) -> dict | None:
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str):
@@ -122,6 +143,10 @@ class Dispatcher:
         if is_notification:
             return None
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+
+def _too_large() -> RpcError:
+    return RpcError(RESPONSE_TOO_LARGE, "response too large for one message; request a smaller page")
 
 
 def notification(method: str, params: dict) -> str:

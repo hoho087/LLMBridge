@@ -40,8 +40,13 @@ class PeerSession:
         return not self.closed and self.channel is not None and self.channel.readyState == "open"
 
     def send(self, text: str) -> None:
-        if self.is_open:
+        if not self.is_open:
+            return
+        try:
             self.channel.send(text)
+        except ValueError as exc:   # larger than the peer's max-message-size (SDP a=max-message-size)
+            log.error("device %s: dropped outgoing message of %d bytes: %s",
+                      self.device_id, len(text.encode("utf-8")), exc)
 
     def notify(self, method: str, params: dict) -> None:
         self.send(notification(method, params))

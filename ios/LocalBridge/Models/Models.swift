@@ -48,17 +48,30 @@ struct MessageDTO: Decodable {
     let sources: [Source]
     let status: String
     let error: String?
+    let ragStatus: String?      // nil (RAG off) | ok | empty | error
+    let ragError: String?
+    let truncated: Bool?        // set by the server when one message alone exceeded the page budget
     let createdAt: Int64
 }
 
 struct ConversationMeta: Decodable { let id: String; let title: String }
-struct ConversationDetail: Decodable { let conversation: ConversationMeta; let messages: [MessageDTO] }
+struct ConversationDetail: Decodable {
+    let conversation: ConversationMeta
+    let messages: [MessageDTO]          // one page, oldest first
+    let hasMore: Bool?
+    let nextBefore: Int64?              // pass as `before` to fetch the previous page
+}
 
 struct SendResult: Decodable { let conversationId: String; let userMessageId: String; let messageId: String }
 struct CancelResult: Decodable { let cancelled: Bool }
 
 struct ChatDelta: Decodable { let messageId: String; let content: String?; let reasoning: String? }
-struct ChatSources: Decodable { let messageId: String; let sources: [Source] }
+struct ChatSources: Decodable {
+    let messageId: String
+    let status: String?                 // ok | empty | error
+    let error: String?
+    let sources: [Source]
+}
 struct ChatDone: Decodable {
     let messageId: String
     let conversationId: String

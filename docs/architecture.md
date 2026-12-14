@@ -277,7 +277,7 @@ sequenceDiagram
   Note over P,B: DTLS 握手（雙方比對憑證與 SDP 中的指紋）→ SCTP → DataChannel "rpc" open
   P->>V: {type: bye}，關閉 WebSocket（之後 VPS 上不再有這條連線的任何流量）
   P->>B: JSON-RPC over DataChannel（業務資料）
-  P->>P: 讀 stats：selected candidate pair 類型 → 顯示「直連 / 中繼」與 RTT
+  P->>P: 讀 stats：selected candidate pair 的類型與位址 → 顯示連線模式與 RTT
 ```
 
 ### 7.3 直連失敗、自動改走 TURN 中繼
@@ -365,7 +365,7 @@ sequenceDiagram
   B-->>P: result {message_id}
   B->>F: 問題 → BGE 向量 → top-k 相似段落
   F-->>B: k 個段落（文件名、頁碼、內文）
-  B-->>P: 通知 chat.sources {message_id, sources[]}
+  B-->>P: 通知 chat.sources {message_id, status: ok|empty|error, sources[]}
   B->>L: POST /v1/chat/completions（stream）<br/>system：附上編號段落，要求以 [n] 引用
   loop SSE 串流
     L-->>B: delta
@@ -392,12 +392,17 @@ DataChannel 提供的是「可靠、有序的訊息通道」，上面還需要�
 | `ping` | 應用層 RTT 量測（與 WebRTC stats 交叉比對） |
 | `server.info` | 版本、目前可用模型 |
 | `chat.send` / `chat.cancel` | 送出訊息（回應以通知串流）/ 中止生成 |
-| `conversations.list` / `get` / `rename` / `delete` | 歷史紀錄 |
+| `conversations.list` / `get` / `rename` / `delete` | 歷史紀錄；`get` 由新到舊分頁（`before` 游標），每頁同時受筆數與編碼後大小限制 |
 | `documents.upload_begin` / `upload_chunk` / `upload_finish` | 分塊上傳（每塊 48 KB、base64、整檔 SHA-256 校驗） |
 | `documents.list` / `delete` | 文件管理（刪除時同步移除 FAISS 向量） |
 | `devices.list` / `revoke` | 已授權裝置管理 |
 
 分塊的原因：SCTP 單一訊息大小有實作上限（常見 64 KB–256 KB），且大訊息會阻塞同一通道上的串流通知。
+
+**訊息大小上限**：一個 JSON-RPC 訊息必須放進一個 DataChannel 訊息，雙方在 SDP 中協商 `a=max-message-size`，libwebrtc 常見為 256 KiB。因此：
+
+- 會隨資料量增長的回應（對話歷史）一律分頁，每頁以編碼後約 160 KiB 為上限；單一訊息本身過大時截斷 reasoning 與內容並標示 `truncated`。
+- 分派器在送出前檢查每個回應的大小，超過上限時改回傳錯誤 `-32011`（response too large），而不是讓傳送失敗、請求永遠沒有回應。
 
 ---
 
@@ -423,7 +428,8 @@ FAISS 只存向量和整數 ID，原文放在 SQLite，兩者以 `chunks.id` 對
 3. **向量化**：`BAAI/bge-m3`（多語言、中英混合效果好、輸出 1024 維），在 CPU 上執行，輸出做 L2 正規化。
 4. **索引**：`faiss.IndexIDMap2(IndexFlatIP(1024))`。向量已正規化，所以內積等於 cosine 相似度。資料量在數十萬段以內，暴力搜尋（Flat）是精確解且夠快，不需要 IVF/HNSW 的近似索引。
 5. **檢索**：問題向量化 → top-6 → 相似度低於門檻的丟棄。
-6. **生成**：段落以 `[1]…[n]` 編號放進 system prompt，要求模型引用編號；來源清單另外以 `chat.sources` 通知送給 App，App 把回答中的 `[n]` 渲染成可點開的來源卡片。
+6. **檢索結果明確分為三種**：找到段落（`ok`）、沒有超過門檻的段落（`empty`）、檢索發生錯誤（`error`）。後兩者會在 system prompt 中要求模型開頭明確說明未參考文件庫，App 也在回答下方標示狀態，並存入資料庫。
+7. **生成**：段落以 `[1]…[n]` 編號放進 system prompt，要求模型引用編號；來源清單另外以 `chat.sources` 通知送給 App，App 把回答中的 `[n]` 渲染成可點開的來源卡片；卡片顯示完整段落，與模型看到的內容一致。
 
 ---
 

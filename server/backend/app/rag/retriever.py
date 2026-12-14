@@ -9,8 +9,6 @@ from ..db import Database
 from .embedder import Embedder
 from .index import VectorIndex
 
-SNIPPET_CHARS = 600
-
 
 @dataclass
 class Source:
@@ -21,10 +19,10 @@ class Source:
     score: float
     text: str
 
-    def to_dict(self, snippet: bool = True) -> dict:
+    def to_dict(self) -> dict:
+        # The whole chunk is kept: the model may have answered from any part of it, so the
+        # citation must show exactly what the model saw (chunks are at most ~800 characters).
         d = asdict(self)
-        if snippet and len(self.text) > SNIPPET_CHARS:
-            d["text"] = self.text[:SNIPPET_CHARS] + "…"
         d["score"] = round(self.score, 4)
         return d
 

@@ -4,7 +4,11 @@ struct ChatView: View {
     @Environment(AppModel.self) private var app
     @State private var model: ChatViewModel
     @State private var shownSource: Source?
+    @State private var atBottom = true          // is the end of the conversation on screen?
+    @State private var follow = true            // keep the newest text in view while streaming
     @FocusState private var inputFocused: Bool
+
+    private static let bottomID = "bottom"
 
     init(conversationID: String?) {
         _model = State(initialValue: ChatViewModel(conversationID: conversationID))
@@ -15,6 +19,15 @@ struct ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
+                        if model.hasOlder {
+                            Button {
+                                Task { await model.loadOlder() }
+                            } label: {
+                                if model.loadingOlder { ProgressView() } else { Text("載入更早的訊息") }
+                            }
+                            .font(.footnote)
+                            .frame(maxWidth: .infinity)
+                        }
                         ForEach(model.messages) { message in
                             MessageRow(message: message) { shownSource = $0 }
                                 .id(message.id)
@@ -22,12 +35,44 @@ struct ChatView: View {
                         if let error = model.error {
                             Text(error).font(.footnote).foregroundStyle(.red)
                         }
+                        // Sentinel: visible only when the user is at the end of the conversation.
+                        Color.clear
+                            .frame(height: 1)
+                            .id(Self.bottomID)
+                            .onAppear { atBottom = true; follow = true }
+                            .onDisappear { atBottom = false }
                     }
                     .padding()
                 }
                 .scrollDismissesKeyboard(.interactively)
+                // Dragging toward older messages stops auto-follow. Growing text alone never does,
+                // even though it pushes the bottom sentinel off screen for a moment.
+                .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { drag in
+                    if drag.translation.height > 0 { follow = false }
+                })
                 .onChange(of: model.messages.last?.content) { _, _ in
-                    if let last = model.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                    if follow { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                }
+                // A message the user just sent always brings the view to the end.
+                .onChange(of: model.messages.last?.id) { _, _ in
+                    if model.messages.last?.role == "assistant" && model.isStreaming {
+                        follow = true
+                        withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if !atBottom && !model.messages.isEmpty {
+                        Button {
+                            follow = true
+                            withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                        } label: {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.title)
+                                .symbolRenderingMode(.hierarchical)
+                        }
+                        .padding()
+                        .accessibilityLabel("捲到最新訊息")
+                    }
                 }
             }
             Divider()
@@ -114,6 +159,10 @@ private struct MessageRow: View {
                 } else {
                     Text(markdown(message.content)).textSelection(.enabled)
                 }
+                RAGStatusLabel(state: message.rag)
+                if message.truncated {
+                    Text("此訊息過長，僅顯示部分內容").font(.caption).foregroundStyle(.secondary)
+                }
                 if !message.sources.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack {
@@ -138,6 +187,29 @@ private struct MessageRow: View {
     private func markdown(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    }
+}
+
+/// Makes the retrieval outcome explicit, so an answer written without the document
+/// library is never mistaken for one grounded in it.
+private struct RAGStatusLabel: View {
+    let state: RAGState
+
+    var body: some View {
+        switch state {
+        case .off:
+            EmptyView()
+        case .pending:
+            Label("檢索文件庫中…", systemImage: "books.vertical").font(.caption).foregroundStyle(.secondary)
+        case .found(let n):
+            Label("已參考文件庫 \(n) 段", systemImage: "books.vertical.fill").font(.caption).foregroundStyle(.secondary)
+        case .empty:
+            Label("文件庫中沒有找到相關資料，回答未引用文件", systemImage: "exclamationmark.magnifyingglass")
+                .font(.caption).foregroundStyle(.orange)
+        case .failed(let reason):
+            Label("文件庫檢索失敗：\(reason)", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption).foregroundStyle(.red)
+        }
     }
 }
 
