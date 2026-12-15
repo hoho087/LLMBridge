@@ -258,14 +258,14 @@ sequenceDiagram
   B->>B: 驗章、檢查未撤銷
   B-->>P: {type: auth_ok, ice_servers: [stun, turn 短期帳密]}
 
-  Note over P,T: ICE candidate 收集（vanilla ICE，等收集完成）
+  Note over P,T: ICE candidate 收集（vanilla ICE：收集完成，或取得 relay 後再等 0.2 秒）
   P->>P: host candidate（本機網卡位址）
   P->>T: STUN Binding Request
   T-->>P: srflx candidate（NAT 對外位址）
   P->>T: TURN Allocate（帶 HMAC 帳密）
   T-->>P: relay candidate（<VPS_EIP>:491xx）
 
-  P->>P: createOffer（含 DTLS 指紋與全部 candidates）
+  P->>P: createOffer（含 DTLS 指紋與已收集的 candidates）
   P->>B: {type: offer, sdp, sig(nonce ‖ "offer" ‖ sdp)}
   B->>B: 驗 offer 簽章
   B->>T: 後端也收集 host / srflx / relay

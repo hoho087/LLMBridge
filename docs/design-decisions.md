@@ -80,7 +80,7 @@
 
 **代價（都在設計中處理了）**：
 - aiortc **不支援 ICE restart**，所以重連一律重建 PeerConnection（多一次信令往返，約 1–2 秒）。
-- aiortc **不支援 trickle ICE**（`setLocalDescription` 會等收集完成），所以採用 vanilla ICE，手機端也等收集完成才送 offer。
+- aiortc **不支援 trickle ICE**（`setLocalDescription` 會等收集完成），所以採用 vanilla ICE。伺服器端收集約 0.1 秒。手機端不等收集完成：iOS 在行動網路上常有介面或 IPv6 路徑遲遲不回 STUN，收集要等數秒逾時才結束；因此取得第一個 TURN relay candidate 後再等 0.2 秒就送出 offer（relay 在任何 NAT 後都可用），TURN 不通時最多等 4 秒。
 - 吞吐量約數 MB/s（純 Python 的 SCTP）。文字對話與文件上傳綽綽有餘，不適合傳影片。
 - aiortc 只使用第一組 STUN 和第一組 TURN 設定。
 
@@ -159,7 +159,7 @@
 | 層 | 選擇 | 替代方案與放棄原因 |
 |---|---|---|
 | 信令傳輸 | **WebSocket** | HTTP 輪詢：多次往返、延遲高；SSE：單向，客戶端送 offer 還要另一個請求 |
-| ICE 候選交換 | **Vanilla ICE**（收集完才送） | Trickle ICE 建連更快，但 aiortc 不支援；收集通常在 1 秒內完成，代價可接受 |
+| ICE 候選交換 | **Vanilla ICE**（取得 relay 後 0.2 秒即送） | Trickle ICE：aiortc 無法 trickle 自己的候選，只有手機端能 trickle，會多出候選訊息與簽章；取得 relay 即送出已拿到大部分好處 |
 | 應用層 | **JSON-RPC 2.0** | gRPC：需要 HTTP/2，無法直接跑在 DataChannel 上；REST over DataChannel：要自己實作 HTTP 語意；自訂二進位格式：需另行定義並文件化，且不利於除錯 |
 | 串流 | JSON-RPC 通知（沒有 id 的訊息） | 規格內建，不需另外設計 |
 | 檔案上傳 | 48 KB 分塊 + base64 + 整檔 SHA-256 | 二進位訊息可以省下 33% 的體積，但要在同一通道上另外定義格式；文件通常只有數 MB，簡單優先 |

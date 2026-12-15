@@ -127,7 +127,8 @@ final class ConnectionManager {
         guard auth["type"] as? String == "auth_ok" else { throw LinkError.protocolError("expected auth_ok") }
         let iceServers = auth["ice_servers"] as? [[String: Any]] ?? []
 
-        // 2. offer with every gathered candidate (host / srflx via STUN / relay via TURN).
+        // 2. offer with the gathered candidates (host / srflx via STUN / relay via TURN); sent
+        //    shortly after the relay candidate, without waiting for stragglers (see PeerLink).
         state = .connecting("收集 ICE 候選位址")
         let link = try PeerLink(iceServers: iceServers, forceRelay: forceRelay)
         self.link = link

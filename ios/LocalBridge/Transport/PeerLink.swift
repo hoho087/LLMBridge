@@ -18,8 +18,15 @@ final class PeerLink: NSObject {
     var onChannelState: ((RTCDataChannelState) -> Void)?
     var onIceState: ((RTCIceConnectionState) -> Void)?
 
+    /// After the first TURN relay candidate, gathering waits only this long for the rest.
+    /// A relay candidate works behind any NAT, so the remaining ones (often an interface or an
+    /// IPv6 path that never answers STUN) are not worth the seconds until gathering completes.
+    static let relayGrace = 0.2
+
     private let lock = NSLock()
     private var gatheringWaiter: CheckedContinuation<Void, Never>?
+    private var relaySeen = false        // a relay candidate was generated (grace timer started)
+    private var gatheringDone = false    // complete, or relay + grace elapsed
     private var openWaiter: CheckedContinuation<Void, Error>?
 
     init(iceServers: [[String: Any]], forceRelay: Bool) throws {
@@ -51,8 +58,9 @@ final class PeerLink: NSObject {
         channel.delegate = self
     }
 
-    /// Create the offer and wait until ICE gathering completes (vanilla ICE: one message
-    /// carries every candidate, because the server, aiortc, does not trickle).
+    /// Create the offer once its candidates are good enough to send (vanilla ICE: one message
+    /// carries every candidate, because the server, aiortc, does not trickle). That is when
+    /// gathering completes, or `relayGrace` after the first relay candidate, or at the timeout.
     func createOffer(gatherTimeout: Double) async throws -> String {
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         let offer: RTCSessionDescription = try await withCheckedThrowingContinuation { cont in
@@ -84,6 +92,11 @@ final class PeerLink: NSObject {
         if pc.iceGatheringState == .complete { return }
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             lock.lock()
+            if gatheringDone {               // the relay grace already elapsed before we got here
+                lock.unlock()
+                cont.resume()
+                return
+            }
             gatheringWaiter = cont
             lock.unlock()
             // If gathering stalls (e.g. an unreachable TURN server), go with what we have.
@@ -95,6 +108,7 @@ final class PeerLink: NSObject {
 
     private func resumeGathering() {
         lock.lock()
+        gatheringDone = true
         let waiter = gatheringWaiter
         gatheringWaiter = nil
         lock.unlock()
@@ -148,7 +162,18 @@ extension PeerLink: RTCPeerConnectionDelegate {
     func peerConnection(_ peerConnection: RTCPeerConnection, didAdd stream: RTCMediaStream) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
     func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {}
-    func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {}
+    func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
+        guard candidate.sdp.contains(" typ relay") else { return }
+        lock.lock()
+        let first = !relaySeen
+        relaySeen = true
+        lock.unlock()
+        if first {
+            DispatchQueue.global().asyncAfter(deadline: .now() + Self.relayGrace) { [weak self] in
+                self?.resumeGathering()
+            }
+        }
+    }
     func peerConnection(_ peerConnection: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {}
 
