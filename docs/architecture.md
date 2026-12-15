@@ -1,4 +1,4 @@
-# LocalBridge 架構
+# 架構
 
 本文件說明系統組成、信任模型、連線流程與應用層協定。技術選型的比較與取捨見 [design-decisions.md](design-decisions.md)，部署步驟見 [deployment.md](deployment.md)。
 
@@ -23,7 +23,7 @@
 | 條件 | 對設計的影響 |
 |---|---|
 | 家用主機在 NAT 後方，沒有公網 IP，也不設定 port forwarding | 用 FRP 由內往外建立隧道承載信令；資料面靠 ICE 打洞或 TURN |
-| VPS 上可能已有其他服務占用 80/443 | LocalBridge 的 Caddy 改用 8443（Cloudflare 支援代理的 HTTPS port），不修改既有服務 |
+| VPS 上可能已有其他服務占用 80/443 | 本專案的 Caddy 改用 8443（Cloudflare 支援代理的 HTTPS port），不修改既有服務 |
 | VPS 防火牆可能是 `policy drop`，且由其他服務管理（每次載入都重建規則表） | nftables 中任何 base chain 的 drop 都是最終結果，無法另開一張表放行；改以 `PartOf=` 的 systemd unit，在既有規則載入後附加放行規則 |
 | 既有防火牆會丟棄經 DNAT 轉發到其他 port 的流量 | VPS 上三個服務一律 `network_mode: host`，不用 Docker port publish（coturn 的 relay port 範圍本來也不適合 publish） |
 | 雲端 VPS 多為 1:1 NAT（網卡上只有內網 IP） | coturn 必須設定 `external-ip=<公網>/<內網>`，否則 relay candidate 會是內網位址 |
@@ -48,7 +48,7 @@ flowchart LR
 
   subgraph Home["家用主機（家中，NAT 後方）"]
     FRPC[frpc]
-    API[LocalBridge 後端<br/>FastAPI + aiortc<br/>127.0.0.1:8000]
+    API[後端<br/>FastAPI + aiortc<br/>127.0.0.1:8000]
     DB[(SQLite)]
     VEC[(FAISS + BGE)]
     LLM[既有推理 API<br/>:8080]
@@ -74,7 +74,7 @@ flowchart LR
 
 對照 Tailscale：
 
-| Tailscale | LocalBridge | 說明 |
+| Tailscale | 本專案 | 說明 |
 |---|---|---|
 | Coordination server（控制伺服器） | 後端的信令 endpoint（經 FRP 暴露） | 交換雙方的公鑰與候選位址 |
 | DISCO + STUN 打洞 | ICE（RFC 8445）+ STUN（RFC 8489） | 收集候選位址、做連通性檢查 |
@@ -85,7 +85,7 @@ flowchart LR
 兩點差異：
 
 - **Tailscale 先走 DERP、之後才「升級」成直連**，使用者不必等待；WebRTC 的 ICE 是先做完連通性檢查、選定一組 candidate pair 才開始傳資料，所以建連慢一點，但規格標準、函式庫成熟。
-- **Tailscale 的 DERP 跑在 HTTPS（TCP 443）上**，幾乎穿得過任何防火牆；LocalBridge 的 TURN 跑在 3478（UDP，退而求其次 TCP），在「只放行 443」的嚴格網路會失敗（取捨見 [design-decisions.md](design-decisions.md) §2.2）。
+- **Tailscale 的 DERP 跑在 HTTPS（TCP 443）上**，幾乎穿得過任何防火牆；本專案的 TURN 跑在 3478（UDP，退而求其次 TCP），在「只放行 443」的嚴格網路會失敗（取捨見 [design-decisions.md](design-decisions.md) §2.2）。
 
 ---
 

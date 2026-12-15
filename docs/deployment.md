@@ -1,11 +1,11 @@
 # 部署
 
-LocalBridge 由兩個部署單元組成：
+本專案由兩個部署單元組成：
 
 | 單元 | 位置 | 內容 |
 |---|---|---|
 | `vps/` | 有公網 IP 的 VPS | frps（隧道伺服端）、Caddy（信令 TLS）、coturn（STUN/TURN） |
-| `server/` | NAT 後方的主機 | LocalBridge 後端、frpc（隧道客戶端） |
+| `server/` | NAT 後方的主機 | 後端、frpc（隧道客戶端） |
 
 iOS App 由 GitHub Actions 編譯成未簽章 IPA，簽章與安裝由使用者自行處理。
 
@@ -37,8 +37,8 @@ openssl rand -hex 32      # TURN_SECRET：coturn 與後端的共用密鑰（TURN
 ### 2.2 設定檔
 
 ```bash
-git clone https://github.com/hoho087/LLMBridge.git /opt/localbridge
-cd /opt/localbridge/vps
+git clone https://github.com/hoho087/ciallo.git /opt/ciallo
+cd /opt/ciallo/vps
 
 cp .env.example .env && chmod 600 .env
 # 填入 LB_DOMAIN、FRP_AUTH_TOKEN、FRP_DASHBOARD_PASSWORD
@@ -67,7 +67,7 @@ chown 65534:65534 coturn/turnserver.conf   # coturn 容器以 nobody 執行
 若主機上的 nftables 由其他服務管理、input chain 是 `policy drop`，就使用 `vps/firewall/` 的範本，把放行規則附加到該 chain，並在該服務重新載入防火牆時自動重新套用：
 
 ```bash
-cd /opt/localbridge/vps/firewall
+cd /opt/ciallo/vps/firewall
 FW_TABLE=<既有的 inet 表名>
 FW_UNIT=<載入該表的 systemd unit，不含 .service>
 sed "s/FW_TABLE_PLACEHOLDER/$FW_TABLE/g" localbridge.nft.example > localbridge.nft
@@ -81,7 +81,7 @@ systemctl daemon-reload && systemctl enable --now localbridge-firewall.service
 ### 2.4 啟動與驗證
 
 ```bash
-cd /opt/localbridge/vps
+cd /opt/ciallo/vps
 docker compose config --quiet && docker compose up -d
 docker compose logs coturn | grep -i 'config file'    # 應無輸出
 ```
@@ -97,8 +97,8 @@ frps 儀表板只綁定 `127.0.0.1:7500`，需透過 `ssh -L 7500:127.0.0.1:7500
 ## 3. 主機
 
 ```bash
-git clone https://github.com/hoho087/LLMBridge.git ~/localbridge
-cd ~/localbridge/server
+git clone https://github.com/hoho087/ciallo.git ~/ciallo
+cd ~/ciallo/server
 mkdir -p data
 cp .env.example .env && chmod 600 .env
 ```
@@ -141,7 +141,7 @@ docker compose exec backend python -m app.cli revoke <device-id>
 推送到 `main` 後，GitHub Actions 會產出 artifact `LocalBridge-unsigned-ipa`：
 
 ```bash
-gh run download -R hoho087/LLMBridge -n LocalBridge-unsigned-ipa
+gh run download -R hoho087/ciallo -n LocalBridge-unsigned-ipa
 ```
 
 簽章安裝後，在主機上執行 `docker compose exec backend python -m app.cli pair`，再用 App 掃描終端機上的 QR Code。配對時 App 顯示的伺服器指紋，應與 CLI 印出的指紋一致。

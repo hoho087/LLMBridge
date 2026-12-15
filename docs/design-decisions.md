@@ -54,7 +54,7 @@
 
 ### 2.2 和 Tailscale 的對照
 
-| 角色 | Tailscale | LocalBridge |
+| 角色 | Tailscale | 本專案 |
 |---|---|---|
 | 控制平面 | coordination server | 後端的 `/ws/signal`，經 FRP 暴露 |
 | 端點發現 | STUN + DISCO | ICE + STUN |

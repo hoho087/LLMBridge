@@ -1,6 +1,6 @@
-# LocalBridge
+# For iOS 的自部署 LLM 客戶端
 
-從任何網路以 iPhone 存取家中主機上的本地 LLM 與私有文件庫，家中路由器不需要開任何 port。
+從任何網路以 iPhone 存取家中主機上的本地 LLM 與私有文件庫。
 
 - **控制面**：FRP 反向隧道承載配對與 WebRTC 信令，經 Cloudflare 與 Caddy 以 TLS 保護。
 - **資料面**：WebRTC DataChannel（ICE/STUN/TURN + DTLS）。優先端對端直連，直連失敗時自動改走 TURN 中繼。資料全程以 DTLS 端對端加密，不論直連或中繼，VPS 都無法解讀。
