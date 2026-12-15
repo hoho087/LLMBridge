@@ -26,9 +26,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # The unit tests cover crypto, pairing, TURN credentials, JSON-RPC and chunking,
-      # which need only these two packages (no torch/FAISS/WebRTC download in CI).
-      - run: pip install cryptography==51.0.1 pytest
+      # The unit tests cover crypto, pairing, TURN credentials, JSON-RPC, chunking, the
+      # vector index and the retrieval loop (fake model and retriever). torch/BGE and
+      # WebRTC are not needed: the embedder loads sentence-transformers lazily.
+      - run: pip install cryptography==51.0.1 numpy==2.5.5 faiss-cpu==1.16.1 httpx==0.29.0 pytest
       - run: python -m pytest -q
 
   ios:
