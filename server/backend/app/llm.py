@@ -1,6 +1,7 @@
 """Client for the existing OpenAI-compatible inference API (already running on the home host).
 
-Only two endpoints are used: GET /models and POST /chat/completions with stream=true.
+Only two endpoints are used: GET /models and POST /chat/completions (streamed for answers,
+non-streamed for the short planning calls of the retrieval loop).
 Streaming responses are Server-Sent Events: lines of `data: {json}` ending with `data: [DONE]`.
 """
 
@@ -65,6 +66,31 @@ class LLMClient:
         if not models:
             raise LLMError("the inference server reports no models")
         return models[0]
+
+    async def complete(
+        self,
+        messages: list[dict],
+        *,
+        model: str,
+        reasoning_effort: str | None = None,
+        max_tokens: int = 512,
+        timeout: float = 120.0,
+    ) -> str:
+        """One non-streaming completion; returns the answer text (thinking excluded)."""
+        body: dict = {"model": model, "messages": messages, "stream": False,
+                      "max_tokens": max_tokens, "temperature": 0}
+        if reasoning_effort:
+            body["reasoning_effort"] = reasoning_effort
+        try:
+            resp = await self._http.post("/chat/completions", json=body, timeout=timeout)
+        except httpx.HTTPError as exc:
+            raise LLMError(f"inference API unreachable: {exc}") from exc
+        if resp.status_code != 200:
+            raise LLMError(f"inference API returned {resp.status_code}: {resp.text[:500]}")
+        try:
+            return resp.json()["choices"][0]["message"].get("content") or ""
+        except (ValueError, KeyError, IndexError) as exc:
+            raise LLMError(f"unexpected completion response: {exc}") from exc
 
     async def stream_chat(
         self,

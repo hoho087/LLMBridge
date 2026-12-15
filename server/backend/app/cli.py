@@ -5,6 +5,13 @@
     docker compose exec backend python -m app.cli revoke <device-id>
     docker compose exec backend python -m app.cli info
 
+Rebuilding the vector index (after changing LB_EMBED_MODEL) needs the
+server stopped, because the running server keeps the index in memory:
+
+    docker compose stop backend
+    docker compose run --rm backend python -m app.cli reindex
+    docker compose up -d backend
+
 The CLI opens the same SQLite file as the server (WAL mode allows both).
 A revocation made here reaches a live connection within a few seconds,
 when the server's watcher notices it.
@@ -13,7 +20,10 @@ when the server's watcher notices it.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+import time
+import urllib.request
 from datetime import datetime
 
 from .config import Config
@@ -72,6 +82,48 @@ def cmd_info(cfg: Config, db: Database, identity: ServerIdentity, args) -> int:
     print(f"Server fingerprint: {identity.fingerprint}")
     print(f"Data directory:     {cfg.data_dir}")
     print(f"TURN host:          {cfg.turn_host or '(not set: LAN only)'}")
+    from .rag.index import VectorIndex
+    from .rag.embedder import Embedder
+    sig = Embedder(cfg.embed_model).signature
+    index = VectorIndex(cfg.index_path, sig)
+    print(f"Embedder:           {sig}")
+    print(f"Vector index:       {index.size} vectors, built with {index.built_with or '-'}"
+          + ("   << STALE: run `cli reindex`" if index.stale else ""))
+    return 0
+
+
+def cmd_reindex(cfg: Config, db: Database, identity: ServerIdentity, args) -> int:
+    from .rag.embedder import Embedder
+    from .rag.index import VectorIndex
+
+    try:
+        urllib.request.urlopen(f"http://{cfg.bind_host}:{cfg.bind_port}/healthz", timeout=2)
+        print("The backend is running and holds the index in memory; stop it first:\n"
+              "  docker compose stop backend", file=sys.stderr)
+        return 2
+    except OSError:
+        pass
+
+    embedder = Embedder(cfg.embed_model, cfg.embed_query_prefix)
+    rows = db.all("""SELECT c.id, c.text FROM chunks c JOIN documents d ON d.id = c.document_id
+                     WHERE d.status = 'ready' ORDER BY c.id""")
+    print(f"Re-embedding {len(rows)} chunks with {embedder.signature}")
+    work = cfg.index_path.with_name(cfg.index_path.name + ".rebuild")
+    for leftover in (work, work.with_name(work.name + ".json")):
+        leftover.unlink(missing_ok=True)
+    index = VectorIndex(work, embedder.signature)
+    embedder.embed_query("warm-up")                       # load the model before timing
+    start, step = time.monotonic(), 256
+    for i in range(0, len(rows), step):
+        part = rows[i:i + step]
+        index.add([r["id"] for r in part], embedder.embed_documents([r["text"] for r in part]))
+        done = i + len(part)
+        rate = done / (time.monotonic() - start)
+        print(f"  {done}/{len(rows)}  {rate:.1f} chunks/s  ETA {(len(rows) - done) / rate / 60:.1f} min", flush=True)
+    index.save()
+    os.replace(work, cfg.index_path)
+    os.replace(work.with_name(work.name + ".json"), cfg.index_path.with_name(cfg.index_path.name + ".json"))
+    print(f"Done in {(time.monotonic() - start) / 60:.1f} min; index now built with {embedder.signature}.")
     return 0
 
 
@@ -92,6 +144,8 @@ def main(argv: list[str] | None = None) -> int:
     r.set_defaults(func=cmd_revoke)
 
     sub.add_parser("info", help="show server identity and settings").set_defaults(func=cmd_info)
+    sub.add_parser("reindex", help="re-embed all chunks and rebuild the vector index (server stopped)") \
+        .set_defaults(func=cmd_reindex)
 
     args = parser.parse_args(argv)
     cfg = Config.from_env()

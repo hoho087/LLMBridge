@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from . import __version__, ice_filter
@@ -12,11 +13,14 @@ from .llm import LLMClient, LLMError
 from .peer import PeerManager
 from .rag.embedder import Embedder
 from .rag.index import VectorIndex
+from .rag.loop import RetrievalLoop
 from .rag.retriever import Retriever
 from .rpc import Dispatcher, Session
 from .services.chat import ChatService
 from .services.devices import DevicesService
 from .services.documents import DocumentsService
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -48,12 +52,17 @@ def build_context(cfg: Config) -> AppContext:
     identity = ServerIdentity.load_or_create(cfg.server_key_path)
     llm = LLMClient(cfg)
     embedder = Embedder(cfg.embed_model, cfg.embed_query_prefix)
-    index = VectorIndex(cfg.index_path)
+    index = VectorIndex(cfg.index_path, embedder.signature)
+    if index.stale:
+        log.warning("the vector index was built with %s but LB_EMBED_MODEL is now %s; "
+                    "retrieval quality is degraded until `python -m app.cli reindex` is run",
+                    index.built_with, embedder.signature)
     retriever = Retriever(db, embedder, index, cfg.rag_top_k, cfg.rag_min_score)
 
     dispatcher = Dispatcher()
     peers = PeerManager(cfg, db, dispatcher)
-    chat = ChatService(db, llm, retriever)
+    loop = RetrievalLoop(llm, retriever, max_rounds=cfg.rag_rounds, max_sources=cfg.rag_max_sources)
+    chat = ChatService(db, llm, loop)
     documents = DocumentsService(cfg, db, embedder, index)
     devices = DevicesService(db, peers)
 
@@ -72,6 +81,7 @@ def build_context(cfg: Config) -> AppContext:
             "llm_error": llm_error,
             "embed_model": cfg.embed_model,
             "indexed_chunks": index.size,
+            "index_stale": index.stale,
             "server_fingerprint": identity.fingerprint,
         }
 

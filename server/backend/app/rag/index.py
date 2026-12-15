@@ -6,10 +6,15 @@ SQLite `chunks.id`, so a document's vectors can be removed by id.
 
 For a personal library (up to a few hundred thousand chunks) exact search takes
 milliseconds; approximate indexes (IVF, HNSW) only pay off far beyond that.
+
+A small JSON file next to the index records which embedding model produced the
+vectors. Queries embedded by another model land in a different vector space, so such
+an index is reported as stale until it is rebuilt (`python -m app.cli reindex`).
 """
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 from pathlib import Path
@@ -19,12 +24,31 @@ import numpy as np
 
 
 class VectorIndex:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, signature: str = ""):
         self.path = path
+        self.signature = signature            # embedder that queries and new documents will use
         self._lock = threading.Lock()
         self._index: faiss.IndexIDMap2 | None = None
+        self.built_with = ""
         if path.exists():
             self._index = faiss.read_index(str(path))
+            self.built_with = self._read_meta()
+
+    @property
+    def meta_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".json")
+
+    def _read_meta(self) -> str:
+        try:
+            return json.loads(self.meta_path.read_text())["embedder"]
+        except (OSError, ValueError, KeyError):
+            # Written before the metadata file existed: the model cannot be known, assume the configured one.
+            return self.signature
+
+    @property
+    def stale(self) -> bool:
+        """True when the stored vectors came from another embedder than the configured one."""
+        return bool(self.size and self.signature and self.built_with and self.built_with != self.signature)
 
     @property
     def size(self) -> int:
@@ -67,3 +91,7 @@ class VectorIndex:
             tmp = self.path.with_suffix(".tmp")
             faiss.write_index(self._index, str(tmp))
             os.replace(tmp, self.path)   # atomic: a crash never leaves a half-written index
+            if not self.built_with:
+                self.built_with = self.signature
+            if self.built_with:
+                self.meta_path.write_text(json.dumps({"embedder": self.built_with}))

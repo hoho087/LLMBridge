@@ -59,6 +59,8 @@ class Config:
     embed_query_prefix: str
     rag_top_k: int
     rag_min_score: float
+    rag_rounds: int          # retrieval loop rounds; 0 = single search with the original question
+    rag_max_sources: int     # passages given to the model after the loop
     max_upload_mb: int
 
     log_level: str
@@ -83,6 +85,8 @@ class Config:
             embed_query_prefix=_str("LB_EMBED_QUERY_PREFIX"),
             rag_top_k=_int("LB_RAG_TOP_K", 6),
             rag_min_score=_float("LB_RAG_MIN_SCORE", 0.5),
+            rag_rounds=_int("LB_RAG_ROUNDS", 3),
+            rag_max_sources=_int("LB_RAG_MAX_SOURCES", 10),
             max_upload_mb=_int("LB_MAX_UPLOAD_MB", 50),
             log_level=_str("LB_LOG_LEVEL", "info"),
         )

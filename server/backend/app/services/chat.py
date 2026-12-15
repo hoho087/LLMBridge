@@ -9,7 +9,8 @@ import time
 
 from ..db import Database, new_id, now_ms
 from ..llm import LLMClient, LLMError
-from ..rag.retriever import Retriever, Source
+from ..rag.loop import RetrievalLoop, Step
+from ..rag.retriever import Source
 from ..rpc import INVALID_PARAMS, NOT_FOUND, Dispatcher, RpcError, Session, param
 from .paging import page_messages
 
@@ -72,15 +73,16 @@ def _message_out(row) -> dict:
         "error": row["error"],
         "rag_status": row["rag_status"],
         "rag_error": row["rag_error"],
+        "rag_trace": json.loads(row["rag_trace_json"]) if row["rag_trace_json"] else [],
         "created_at": row["created_at"],
     }
 
 
 class ChatService:
-    def __init__(self, db: Database, llm: LLMClient, retriever: Retriever):
+    def __init__(self, db: Database, llm: LLMClient, loop: RetrievalLoop):
         self.db = db
         self.llm = llm
-        self.retriever = retriever
+        self.loop = loop
         self._running: dict[str, tuple[str, asyncio.Task]] = {}   # message_id -> (conversation_id, task)
 
     def register(self, d: Dispatcher) -> None:
@@ -183,17 +185,29 @@ class ChatService:
         resolved_model = model
 
         try:
+            history = self._history(conversation_id, exclude_id=message_id)
+            resolved_model = await self.llm.resolve_model(model)
             if use_rag:
                 # Three distinct outcomes, shown to the user and reflected in the prompt:
                 # sources found / nothing relevant above the threshold / retrieval failed.
+                trace: list[Step] = []
+
+                def on_step(step: Step) -> None:
+                    trace.append(step)
+                    session.notify("chat.retrieval", {"message_id": message_id, **step.to_dict()})
+
                 try:
-                    sources = await self.retriever.search(question)
+                    # The planner sees the conversation before this question (the last history
+                    # entry is the question itself).
+                    sources, _ = await self.loop.run(question, history[:-1], resolved_model, on_step)
                     rag_status = RAG_OK if sources else RAG_EMPTY
                 except Exception as exc:
                     log.exception("retrieval failed")
                     rag_status, rag_error = RAG_ERROR, f"{type(exc).__name__}: {exc}"[:300]
-                self.db.execute("UPDATE messages SET rag_status = ?, rag_error = ? WHERE id = ?",
-                                (rag_status, rag_error, message_id))
+                self.db.execute(
+                    "UPDATE messages SET rag_status = ?, rag_error = ?, rag_trace_json = ? WHERE id = ?",
+                    (rag_status, rag_error,
+                     json.dumps([s.to_dict() for s in trace], ensure_ascii=False) if trace else None, message_id))
                 session.notify("chat.sources", {
                     "message_id": message_id,
                     "status": rag_status,
@@ -202,8 +216,7 @@ class ChatService:
                 })
 
             messages = [{"role": "system", "content": build_system_prompt(sources, rag_status)}]
-            messages += self._history(conversation_id, exclude_id=message_id)
-            resolved_model = await self.llm.resolve_model(model)
+            messages += history
 
             last_flush = time.monotonic()
             async for delta in self.llm.stream_chat(messages, model=resolved_model, reasoning_effort=effort):

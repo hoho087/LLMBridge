@@ -159,7 +159,10 @@ private struct MessageRow: View {
                 } else {
                     Text(markdown(message.content)).textSelection(.enabled)
                 }
-                RAGStatusLabel(state: message.rag)
+                RAGStatusLabel(state: message.rag, round: message.trace.last?.round)
+                if !message.trace.isEmpty {
+                    RetrievalTraceView(steps: message.trace)
+                }
                 if message.truncated {
                     Text("此訊息過長，僅顯示部分內容").font(.caption).foregroundStyle(.secondary)
                 }
@@ -194,13 +197,15 @@ private struct MessageRow: View {
 /// library is never mistaken for one grounded in it.
 private struct RAGStatusLabel: View {
     let state: RAGState
+    let round: Int?
 
     var body: some View {
         switch state {
         case .off:
             EmptyView()
         case .pending:
-            Label("檢索文件庫中…", systemImage: "books.vertical").font(.caption).foregroundStyle(.secondary)
+            Label(round.map { "檢索文件庫中…（第 \($0) 輪）" } ?? "檢索文件庫中…", systemImage: "books.vertical")
+                .font(.caption).foregroundStyle(.secondary)
         case .found(let n):
             Label("已參考文件庫 \(n) 段", systemImage: "books.vertical.fill").font(.caption).foregroundStyle(.secondary)
         case .empty:
@@ -210,6 +215,36 @@ private struct RAGStatusLabel: View {
             Label("文件庫檢索失敗：\(reason)", systemImage: "exclamationmark.triangle.fill")
                 .font(.caption).foregroundStyle(.red)
         }
+    }
+}
+
+/// The searches the server ran for this answer: rewritten queries, follow-up rounds and
+/// passages whose surrounding text was read.
+private struct RetrievalTraceView: View {
+    let steps: [RetrievalStep]
+
+    var body: some View {
+        DisclosureGroup("檢索過程（\(steps.count) 輪）") {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(steps, id: \.round) { step in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("第 \(step.round) 輪・新增 \(step.added) 段").fontWeight(.semibold)
+                        ForEach(step.queries, id: \.self) { query in
+                            Label(query, systemImage: "magnifyingglass")
+                        }
+                        ForEach(step.expanded, id: \.self) { name in
+                            Label("讀取前後文：\(name)", systemImage: "text.magnifyingglass")
+                        }
+                        if !step.note.isEmpty {
+                            Text(step.note).foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(.secondary)
+        }
+        .font(.footnote)
     }
 }
 

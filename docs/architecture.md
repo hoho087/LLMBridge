@@ -122,9 +122,11 @@ flowchart LR
 | `services/chat.py` | 對話與歷史、呼叫 LLM、組 RAG prompt |
 | `services/documents.py` | 分塊上傳、解析、分段、觸發索引 |
 | `services/devices.py` | 裝置列表、撤銷 |
-| `llm.py` | 以 httpx 串流呼叫 OpenAI 相容 `/v1/chat/completions` |
+| `llm.py` | 以 httpx 呼叫 OpenAI 相容 `/v1/chat/completions`（回答用串流，檢索規劃用非串流） |
 | `rag/embedder.py` | BGE embedding（sentence-transformers，CPU） |
 | `rag/index.py` | FAISS 索引的增刪查與持久化 |
+| `rag/retriever.py` | 單次向量檢索、讀取相鄰段落 |
+| `rag/loop.py` | 多輪檢索：查詢改寫、追加檢索、讀取前後文 |
 | `cli.py` | 主機端管理指令：產生配對 QR、列出/撤銷裝置 |
 | `tools/lbclient.py` | 參考客戶端：以 Python 實作與 App 相同的協定，用於測試與網路診斷 |
 
@@ -363,8 +365,15 @@ sequenceDiagram
 
   P->>B: chat.send {conversation_id, content, use_rag: true}
   B-->>P: result {message_id}
-  B->>F: 問題 → BGE 向量 → top-k 相似段落
-  F-->>B: k 個段落（文件名、頁碼、內文）
+  B->>L: 改寫查詢（非串流，思考關閉）
+  L-->>B: {"queries": [...]}
+  loop 每一輪（最多 LB_RAG_ROUNDS 輪）
+    B->>F: 各查詢 → BGE 向量 → top-k 相似段落
+    F-->>B: 段落（文件名、頁碼、內文）
+    B-->>P: 通知 chat.retrieval {message_id, round, queries, expanded, added}
+    B->>L: 目前的段落是否足夠？（非串流）
+    L-->>B: {"enough", "queries", "expand"}
+  end
   B-->>P: 通知 chat.sources {message_id, status: ok|empty|error, sources[]}
   B->>L: POST /v1/chat/completions（stream）<br/>system：附上編號段落，要求以 [n] 引用
   loop SSE 串流
@@ -427,7 +436,12 @@ FAISS 只存向量和整數 ID，原文放在 SQLite，兩者以 `chunks.id` 對
 2. **分段**：約 800 字元一段、重疊 150 字元，盡量在段落或句號處切。
 3. **向量化**：`BAAI/bge-m3`（多語言、中英混合效果好、輸出 1024 維），在 CPU 上執行，輸出做 L2 正規化。
 4. **索引**：`faiss.IndexIDMap2(IndexFlatIP(1024))`。向量已正規化，所以內積等於 cosine 相似度。資料量在數十萬段以內，暴力搜尋（Flat）是精確解且夠快，不需要 IVF/HNSW 的近似索引。
-5. **檢索**：問題向量化 → top-6 → 相似度低於門檻的丟棄。
+5. **多輪檢索**（`rag/loop.py`）：
+   - **第 1 輪：查詢改寫**。模型參考最近幾則對話，把問題改寫成 1–4 條獨立的檢索查詢：代名詞換成具體名稱、刪去與主題無關的字詞、子問題分開、中文問題附上英文術語。原問題本身也一併檢索。
+   - **第 2 輪起：檢查與追加**。模型看過目前的段落後回覆 JSON：已足夠就停止；不足時列出新的查詢（已搜尋過的不會重複），或指定要讀取前後文的段落編號。讀取前後文會把相鄰段落接起來（去掉分段時的重疊），讓被截斷的條文或表格說明完整。
+   - 每條查詢取 top-6，相似度低於門檻（`LB_RAG_MIN_SCORE`）的丟棄。同一文件相鄰的段落合併成一段，每份文件最多 4 段，總數最多 `LB_RAG_MAX_SOURCES`（預設 10）段。
+   - 輪數上限為 `LB_RAG_ROUNDS`（預設 3）；設為 0 則不呼叫模型，只用原問題檢索一次。改寫或檢查的呼叫失敗時，保留已取得的段落並停止追加，不會讓整個檢索失敗。
+   - 每一輪都以 `chat.retrieval` 通知送給 App，並存入 `messages.rag_trace_json`；App 在回答下方的「檢索過程」列出每輪的查詢與讀取前後文的段落。
 6. **檢索結果明確分為三種**：找到段落（`ok`）、沒有超過門檻的段落（`empty`）、檢索發生錯誤（`error`）。後兩者會在 system prompt 中要求模型開頭明確說明未參考文件庫，App 也在回答下方標示狀態，並存入資料庫。
 7. **生成**：段落以 `[1]…[n]` 編號放進 system prompt，要求模型引用編號；來源清單另外以 `chat.sources` 通知送給 App，App 把回答中的 `[n]` 渲染成可點開的來源卡片；卡片顯示完整段落，與模型看到的內容一致。
 

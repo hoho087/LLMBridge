@@ -28,6 +28,7 @@ struct ChatMessage: Identifiable, Equatable {
     var status: String      // streaming | done | error | cancelled | interrupted
     var error: String?
     var rag: RAGState
+    var trace: [RetrievalStep]
     var truncated: Bool
     let createdAt: Int64
 
@@ -35,13 +36,14 @@ struct ChatMessage: Identifiable, Equatable {
         id = dto.id; role = dto.role; content = dto.content; reasoning = dto.reasoning
         sources = dto.sources; status = dto.status; error = dto.error
         rag = RAGState(status: dto.ragStatus, error: dto.ragError, count: dto.sources.count)
+        trace = dto.ragTrace ?? []
         truncated = dto.truncated ?? false
         createdAt = dto.createdAt
     }
 
     init(id: String, role: String, content: String, status: String, rag: RAGState = .off) {
         self.id = id; self.role = role; self.content = content; reasoning = ""
-        sources = []; self.status = status; error = nil; self.rag = rag; truncated = false
+        sources = []; self.status = status; error = nil; self.rag = rag; trace = []; truncated = false
         createdAt = Int64(Date().timeIntervalSince1970 * 1000)
     }
 }
@@ -196,6 +198,11 @@ final class ChatViewModel {
                   let i = messages.firstIndex(where: { $0.id == d.messageId }) else { return }
             if let c = d.content { messages[i].content += c }
             if let r = d.reasoning { messages[i].reasoning += r }
+        case "chat.retrieval":
+            guard let ref = try? decoder.decode(MessageRef.self, from: params),
+                  let step = try? decoder.decode(RetrievalStep.self, from: params),
+                  let i = messages.firstIndex(where: { $0.id == ref.messageId }) else { return }
+            messages[i].trace.append(step)
         case "chat.sources":
             guard let s = try? decoder.decode(ChatSources.self, from: params),
                   let i = messages.firstIndex(where: { $0.id == s.messageId }) else { return }

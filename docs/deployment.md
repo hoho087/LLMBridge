@@ -154,6 +154,7 @@ App 需要相機權限（掃描 QR）與區域網路權限（區網直連）。
 |---|---|
 | 檢視裝置 | `docker compose exec backend python -m app.cli devices` |
 | 撤銷裝置 | `docker compose exec backend python -m app.cli revoke <id>` |
+| 重建向量索引（更換 `LB_EMBED_MODEL` 後） | `docker compose stop backend && docker compose run --rm backend python -m app.cli reindex && docker compose up -d backend` |
 | 更新 | `git pull && docker compose up -d --build` |
 | 備份 | 複製 `server/data/` |
 

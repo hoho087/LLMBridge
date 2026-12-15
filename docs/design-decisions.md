@@ -190,7 +190,7 @@
 | multilingual-e5-large | 1024 | 多語言 | 和 bge-m3 同等級 |
 | OpenAI text-embedding-3 | 1536+ | 多語言 | 需將私有文件送往外部 API，不符合本地部署的目標 |
 
-**為什麼跑在 CPU**：部署主機的 GPU 由推理服務使用（實測 22 GB 顯存已用掉 21.4 GB）。BGE-M3 在 GPU 上約需 1.2 GB，可能擠壞推理服務。CPU 對個人規模的文件庫已經夠快。若要換模型，改 `.env` 的 `LB_EMBED_MODEL` 並重新上傳文件即可。
+**為什麼跑在 CPU**：部署主機的 GPU 由推理服務使用（實測 22 GB 顯存已用掉 21.4 GB）。BGE-M3 在 GPU 上約需 1.2 GB，可能擠壞推理服務。CPU 對個人規模的文件庫已經夠快。若要換模型，改 `.env` 的 `LB_EMBED_MODEL`，再以 `python -m app.cli reindex` 用資料庫中的段落重建索引，不必重新上傳文件。索引旁的 `faiss.index.json` 記錄建立索引時的模型；與目前設定不符時，後端啟動會警告，`server.info` 也會回報 `index_stale`。
 
 ### 9.2 相似度門檻的實測依據
 

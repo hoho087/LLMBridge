@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS messages (
     error           TEXT,
     rag_status      TEXT,                           -- NULL (RAG off) | ok | empty | error
     rag_error       TEXT,
+    rag_trace_json  TEXT,                           -- retrieval loop rounds (queries, expansions)
     created_at      INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at);
@@ -99,7 +100,7 @@ class Database:
     def _migrate(self) -> None:
         """Add columns introduced after the first release to existing databases."""
         columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(messages)")}
-        for name in ("rag_status", "rag_error"):
+        for name in ("rag_status", "rag_error", "rag_trace_json"):
             if name not in columns:
                 self.conn.execute(f"ALTER TABLE messages ADD COLUMN {name} TEXT")
 

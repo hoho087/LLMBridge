@@ -50,6 +50,7 @@ struct MessageDTO: Decodable {
     let error: String?
     let ragStatus: String?      // nil (RAG off) | ok | empty | error
     let ragError: String?
+    let ragTrace: [RetrievalStep]?  // rounds of the retrieval loop (empty when RAG was off)
     let truncated: Bool?        // set by the server when one message alone exceeded the page budget
     let createdAt: Int64
 }
@@ -64,6 +65,15 @@ struct ConversationDetail: Decodable {
 
 struct SendResult: Decodable { let conversationId: String; let userMessageId: String; let messageId: String }
 struct CancelResult: Decodable { let cancelled: Bool }
+
+/// One round of the server's retrieval loop: the searches it ran and the passages it read further.
+struct RetrievalStep: Decodable, Hashable {
+    let round: Int
+    let queries: [String]
+    let expanded: [String]
+    let added: Int
+    let note: String
+}
 
 struct ChatDelta: Decodable { let messageId: String; let content: String?; let reasoning: String? }
 struct ChatSources: Decodable {

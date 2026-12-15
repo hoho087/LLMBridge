@@ -20,6 +20,11 @@ class Embedder:
         self._model = None
         self._lock = threading.Lock()
 
+    @property
+    def signature(self) -> str:
+        """Identifies the vector space; an index built under another signature must be rebuilt."""
+        return self.model_name
+
     def _load(self):
         with self._lock:
             if self._model is None:
